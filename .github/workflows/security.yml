@@ -1,0 +1,41 @@
+name: Security
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    name: security-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan added lines
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          MERGE_SHA: ${{ github.sha }}
+        run: |
+          # The required workflow definition must be bound in a GitHub ruleset.
+          # Only the protected base checkout supplies executable code.
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth_header#AUTHORIZATION: basic }"
+          GIT_AUTH_HEADER="$auth_header" git --config-env=http.https://github.com/.extraheader=GIT_AUTH_HEADER fetch --no-tags \
+            origin "refs/pull/${PR_NUMBER}/merge"
+          test "$(git show -s --format='%H %P' FETCH_HEAD)" = "$MERGE_SHA $BASE_SHA $PR_HEAD"
+          git -c core.quotePath=true diff --no-color --no-ext-diff --no-textconv --no-renames \
+            --no-relative --ignore-submodules=none \
+            --submodule=short --src-prefix=a/ --dst-prefix=b/ \
+            "$BASE_SHA" "$MERGE_SHA" -- > "$RUNNER_TEMP/pr.diff"
+          python3 security_gate.py "$RUNNER_TEMP/pr.diff"

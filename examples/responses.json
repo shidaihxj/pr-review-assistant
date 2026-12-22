@@ -1,0 +1,15 @@
+{
+  "describe": {
+    "markdown": "## 变更摘要\n\n新增平均值计算函数。\n\n## 影响范围\n\n调用方可使用 `average(values)`。\n\n## 验证\n\n未提供验证结果。"
+  },
+  "review": {
+    "findings": [
+      {
+        "file": "average.py",
+        "line": 2,
+        "issue": "空输入会触发除零异常。",
+        "suggestion": "明确空输入的处理方式，并补充边界测试。"
+      }
+    ]
+  }
+}

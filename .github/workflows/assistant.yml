@@ -1,0 +1,96 @@
+name: PR Assistant
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-assistant-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  generate:
+    name: Generate advisory results
+    if: github.ref_protected && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      description: ${{ steps.describe.outputs.result }}
+      review: ${{ steps.review.outputs.result }}
+    env:
+      MODEL_ENDPOINT: ${{ vars.MODEL_ENDPOINT }}
+      MODEL_NAME: ${{ vars.MODEL_NAME }}
+      AI_APPROVED_REPOSITORY: ${{ vars.AI_APPROVED_REPOSITORY }}
+      AI_APPROVED_DATA_CLASS: ${{ vars.AI_APPROVED_DATA_CLASS }}
+      AI_APPROVED_ENDPOINT: ${{ vars.AI_APPROVED_ENDPOINT }}
+      AI_ALLOWED_PATHS: ${{ vars.AI_ALLOWED_PATHS }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build versioned PR diff
+        id: diff
+        shell: bash
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE_SHA"
+          auth_header="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::${auth_header#AUTHORIZATION: basic }"
+          GIT_AUTH_HEADER="$auth_header" git --config-env=http.https://github.com/.extraheader=GIT_AUTH_HEADER fetch --no-tags \
+            origin "refs/pull/${PR_NUMBER}/head"
+          test "$(git rev-parse FETCH_HEAD)" = "$PR_HEAD"
+          git -c core.quotePath=true diff --no-color --no-ext-diff --no-textconv --no-renames \
+            --no-relative --ignore-submodules=none --submodule=short --unified=1 \
+            --src-prefix=a/ --dst-prefix=b/ "$BASE_SHA...$PR_HEAD" -- > "$RUNNER_TEMP/pr.diff"
+      - name: Generate description
+        id: describe
+        if: steps.diff.outcome == 'success'
+        continue-on-error: true
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: python3 assistant.py describe "$RUNNER_TEMP/pr.diff" --mode model --github-output
+      - name: Generate review
+        id: review
+        if: steps.diff.outcome == 'success'
+        continue-on-error: true
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: python3 assistant.py review "$RUNNER_TEMP/pr.diff" --mode model --github-output
+
+  publish:
+    name: Publish advisory results
+    needs: generate
+    if: needs.generate.outputs.description != '' || needs.generate.outputs.review != ''
+    permissions:
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - name: Update PR description
+        if: needs.generate.outputs.description != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_RESULT: ${{ needs.generate.outputs.description }}
+        run: python3 publish_pr.py describe
+      - name: Update review comment
+        if: needs.generate.outputs.review != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_RESULT: ${{ needs.generate.outputs.review }}
+        run: python3 publish_pr.py review

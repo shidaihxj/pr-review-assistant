@@ -1,0 +1,7 @@
+diff --git a/average.py b/average.py
+new file mode 100644
+--- /dev/null
++++ b/average.py
+@@ -0,0 +1,2 @@
++def average(values):
++    return sum(values) / len(values)
