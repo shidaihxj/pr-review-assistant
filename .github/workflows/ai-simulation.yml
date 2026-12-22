@@ -1,0 +1,23 @@
+name: AI assistant simulation
+
+on:
+  push:
+    branches: [test/ai-runner-simulation]
+
+permissions:
+  contents: read
+
+jobs:
+  simulate:
+    name: Simulate AI without network publishing
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run local transport and publication fixtures
+        env:
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: python3 -m unittest discover -s tests -v
