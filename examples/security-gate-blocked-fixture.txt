@@ -1,3 +1,0 @@
-Synthetic test fixture for the security gate.
-The next line is a fake marker with no key material or credential value.
------BEGIN TEST PRIVATE KEY-----
