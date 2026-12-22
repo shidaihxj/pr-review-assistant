@@ -1,0 +1,54 @@
+name: AI mock failure experiment
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  mock-ai-503:
+    name: AI mock HTTP 503 (optional)
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/ai-mock-503-merge'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Run AI description with a simulated HTTP 503
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          from unittest.mock import patch
+          from urllib.error import HTTPError
+
+          import assistant
+
+          endpoint = "https://simulation.invalid/v1/chat/completions"
+          fixture_env = {
+              "GITHUB_REPOSITORY": "fixture/demo",
+              "AI_APPROVED_REPOSITORY": "fixture/demo",
+              "AI_APPROVED_DATA_CLASS": "approved-source",
+              "AI_APPROVED_ENDPOINT": endpoint,
+              "AI_ALLOWED_PATHS": "average.py",
+              "MODEL_ENDPOINT": endpoint,
+              "MODEL_NAME": "fixture",
+              "MODEL_API_KEY": "non-secret-placeholder",
+          }
+          argv = ["assistant.py", "describe", "examples/change.diff", "--mode", "model"]
+          with patch.dict(os.environ, fixture_env, clear=True), patch.object(sys, "argv", argv):
+              with patch("socket.socket", side_effect=AssertionError("unexpected network")), patch("assistant.build_opener") as opener:
+                  transport = opener.return_value.open
+                  transport.side_effect = HTTPError(endpoint, 503, "simulated", None, None)
+                  try:
+                      assistant.main()
+                  except SystemExit as error:
+                      transport.assert_called_once()
+                      if str(error) != "Model request failed (HTTP 503)":
+                          raise AssertionError("unexpected assistant failure") from error
+                      raise
+                  raise AssertionError("assistant unexpectedly succeeded")
+          PY
